@@ -79,6 +79,11 @@ button, input { font: inherit; color: inherit; }
 .divider { position: absolute; top: 0; bottom: 0; left: var(--pos, 50%); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); pointer-events: none; }
 .knob { pointer-events: auto; position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; border: 2px solid #fff; background: rgba(20,24,22,.55); cursor: ew-resize; padding: 0; display: grid; place-items: center; }
 .knob svg { width: 18px; height: 18px; fill: #fff; }
+.focus-ring { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0,0,0,.35), inset 0 0 0 1px rgba(0,0,0,.35); pointer-events: none; }
+.focus-ring::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+.wrap.focusing { cursor: crosshair; touch-action: none; }
+.wrap.focusing .knob { pointer-events: none; }
+.btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-ink); }
 .lbl { position: absolute; top: 10px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #fff; background: rgba(0,0,0,.45); padding: 3px 7px; border-radius: 3px; pointer-events: none; }
 .lbl.l { left: 10px; } .lbl.r { right: 10px; }
 .busy { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-family: var(--font-mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; background: rgba(0,0,0,.35); }
@@ -182,6 +187,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         <div class="wrap" id="wrap">
           <canvas id="cvOrig"></canvas>
           <canvas id="cvEdit"></canvas>
+          <div class="focus-ring" id="focusRing" hidden></div>
           <span class="lbl l">Before</span><span class="lbl r">After</span>
           <div class="divider"><button class="knob" id="knob" type="button" aria-label="Compare before and after. Use left and right arrow keys."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6 3 12l6 6V6zm6 0v12l6-6-6-6z"/></svg></button></div>
           <div class="busy" id="busy" hidden>Developing…</div>
@@ -220,8 +226,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
           <div class="slider-row"><label for="adj-brightness">Brightness</label><input type="range" id="adj-brightness" min="-100" max="100" step="1" value="0"><output id="adj-brightnessOut" for="adj-brightness">0</output></div>
           <div class="slider-row"><label for="adj-contrast">Contrast</label><input type="range" id="adj-contrast" min="-100" max="100" step="1" value="0"><output id="adj-contrastOut" for="adj-contrast">0</output></div>
         </div>
+        <div class="row-actions"><button class="btn" id="focusBtn" type="button" aria-pressed="false">Set focus point</button></div>
         <button class="btn" id="adjAll" type="button" hidden>Use these adjustments on all frames</button>
-        <p class="hint">Applied on top of the filter. Aperture softens everything away from the center, like a wider lens opening. Double-click a slider to reset it.</p>
+        <p class="hint">Applied on top of the filter. Aperture softens everything away from the focus point (the center until you set one), like a wider lens opening. Double-click a slider to reset it.</p>
       </section>
 
       <section>
@@ -717,7 +724,7 @@ function render(src, A, F, strength) {
    Applied after the filter, like adjustment layers on top of it. Exposure works in linear light (stops);
    brightness is a midtone gamma that keeps black and white fixed; contrast is an S-curve around middle grey;
    aperture simulates shallow depth of field: a blur that grows with distance from the frame center. */
-const ADJ0 = Object.freeze({ aperture: 0, exposure: 0, brightness: 0, contrast: 0 });
+const ADJ0 = Object.freeze({ aperture: 0, exposure: 0, brightness: 0, contrast: 0, fx: .5, fy: .5 }); // fx, fy: focus point, 0–1 across the frame
 const F_STOPS = ['As shot', 'f/5.6', 'f/4', 'f/2.8', 'f/2', 'f/1.4'];
 const AP_BLUR = [0, .004, .007, .011, .016, .023]; // blur radius, as a fraction of the long edge
 const AP_FOCUS = [1, .46, .38, .31, .25, .19];     // in-focus radius, as a fraction of the half-diagonal
@@ -761,11 +768,11 @@ function adjust(img, a) {
   const w = img.width, h = img.height, o = img.data;
   if (a.aperture) {
     const bl = lensBlur(img, a.aperture), f0 = AP_FOCUS[a.aperture], f1 = f0 + .35;
-    const cx = w / 2, cy = h / 2;
+    const cx = a.fx * w, cy = a.fy * h, hx = w / 2, hy = h / 2;
     for (let y = 0; y < h; y++) {
-      const dy = ((y + .5 - cy) / cy) ** 2;
+      const dy = ((y + .5 - cy) / hy) ** 2;
       for (let x = 0, i = y * w * 4; x < w; x++, i += 4) {
-        const dist = Math.sqrt((((x + .5 - cx) / cx) ** 2 + dy) * .5);
+        const dist = Math.sqrt((((x + .5 - cx) / hx) ** 2 + dy) * .5);
         if (dist <= f0) continue;
         let m = dist >= f1 ? 1 : (dist - f0) / (f1 - f0); m = m * m * (3 - 2 * m);
         o[i] += (bl[i] - o[i]) * m; o[i + 1] += (bl[i + 1] - o[i + 1]) * m; o[i + 2] += (bl[i + 2] - o[i + 2]) * m;
@@ -1218,12 +1225,42 @@ function updateStripFrame(i) {
 /* compare slider */
 function setPos(v) { S.pos = clamp(v, 0, 100); wrap.style.setProperty('--pos', S.pos + '%'); }
 let dragging = false;
-wrap.addEventListener('pointerdown', e => { dragging = true; wrap.setPointerCapture(e.pointerId); move(e); });
-wrap.addEventListener('pointermove', e => { if (dragging) move(e); });
+/* focus mode: taps and drags on the photo place the aperture focus point instead of moving the divider */
+let focusing = false;
+function setFocusMode(on) {
+  const p = S.photos[S.cur];
+  focusing = on && !!p;
+  if (focusing && !p.adj.aperture) { p.adj.aperture = 3; update(); toast('Aperture set to f/2.8. Tap the photo to choose what stays sharp.'); }
+  else if (focusing) toast('Tap or drag on the photo to choose what stays sharp.');
+  wrap.classList.toggle('focusing', focusing);
+  $('focusBtn').setAttribute('aria-pressed', String(focusing));
+  $('focusBtn').textContent = focusing ? 'Done setting focus' : 'Set focus point';
+  if (p) syncAdj(p);
+}
+function placeFocus(e) {
+  const p = S.photos[S.cur]; if (!p) return;
+  const r = wrap.getBoundingClientRect();
+  p.adj.fx = clamp((e.clientX - r.left) / r.width); p.adj.fy = clamp((e.clientY - r.top) / r.height);
+  syncAdj(p); update();
+}
+function nudgeFocus(dx, dy) {
+  const p = S.photos[S.cur]; if (!p) return;
+  p.adj.fx = clamp(p.adj.fx + dx); p.adj.fy = clamp(p.adj.fy + dy); syncAdj(p); update();
+}
+$('focusBtn').addEventListener('click', () => setFocusMode(!focusing));
+window.addEventListener('keydown', e => {
+  if (!focusing) return;
+  const step = e.shiftKey ? .1 : .02, d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+  if (d && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { nudgeFocus(...d); e.preventDefault(); }
+  if (e.key === 'Escape') setFocusMode(false);
+});
+wrap.addEventListener('pointerdown', e => { dragging = true; wrap.setPointerCapture(e.pointerId); focusing ? placeFocus(e) : move(e); });
+wrap.addEventListener('pointermove', e => { if (dragging) focusing ? placeFocus(e) : move(e); });
 wrap.addEventListener('pointerup', () => { dragging = false; });
 wrap.addEventListener('pointercancel', () => { dragging = false; });
 function move(e) { const r = wrap.getBoundingClientRect(); setPos((e.clientX - r.left) / r.width * 100); }
 $('knob').addEventListener('keydown', e => {
+  if (focusing) return; // arrows move the focus point instead
   if (e.key === 'ArrowLeft') { setPos(S.pos - 5); e.preventDefault(); }
   if (e.key === 'ArrowRight') { setPos(S.pos + 5); e.preventDefault(); }
 });
@@ -1243,13 +1280,16 @@ function syncAdj(p) {
   for (const k in ADJ_FMT) { $('adj-' + k).value = p.adj[k]; $('adj-' + k + 'Out').textContent = ADJ_FMT[k](p.adj[k]); }
   $('adjReset').disabled = isNeutral(p.adj);
   $('adjAll').hidden = S.photos.length < 2;
+  const ring = $('focusRing');
+  ring.hidden = !focusing;
+  ring.style.left = p.adj.fx * 100 + '%'; ring.style.top = p.adj.fy * 100 + '%';
 }
 for (const k in ADJ_FMT) {
   const el = $('adj-' + k);
   el.addEventListener('input', () => { const p = S.photos[S.cur]; if (!p) return; p.adj[k] = +el.value; syncAdj(p); update(); });
   el.addEventListener('dblclick', () => { const p = S.photos[S.cur]; if (!p) return; p.adj[k] = 0; syncAdj(p); update(); });
 }
-$('adjReset').addEventListener('click', () => { const p = S.photos[S.cur]; if (!p) return; p.adj = { ...ADJ0 }; update(); });
+$('adjReset').addEventListener('click', () => { const p = S.photos[S.cur]; if (!p) return; p.adj = { ...ADJ0 }; if (focusing) setFocusMode(false); update(); });
 $('adjAll').addEventListener('click', () => {
   const p = S.photos[S.cur]; if (!p) return;
   S.photos.forEach((q, i) => { if (q !== p) { q.adj = { ...p.adj }; updateStripFrame(i); } });
