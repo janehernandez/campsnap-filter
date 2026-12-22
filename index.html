@@ -118,6 +118,13 @@ h2.fname { font-family: var(--font-display); font-weight: 800; font-size: 32px; 
 .slider-row output { font-family: var(--font-mono); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
 input[type=range] { width: 100%; accent-color: var(--accent); }
 
+.adj { display: grid; gap: 8px; }
+.adj .slider-row { grid-template-columns: 84px minmax(0, 1fr) 8ch; }
+.adj .slider-row label { font-weight: 500; }
+.linkbtn { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; letter-spacing: inherit; text-transform: inherit; color: var(--accent-ink); }
+.linkbtn[disabled] { color: var(--muted); opacity: .5; cursor: default; }
+.hint { margin: 0; font-size: 12px; color: var(--muted); }
+
 .fgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 8px; }
 .fbtn { border: 0; background: none; padding: 0; cursor: pointer; display: grid; gap: 4px; text-align: left; min-width: 0; }
 .fbtn canvas { width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; display: block; border-radius: 5px; outline: 2px solid transparent; outline-offset: 2px; background: var(--line); }
@@ -203,6 +210,18 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
           <button class="btn" id="saveAllBtn" type="button" hidden>Save all frames</button>
           <button class="btn ghost" id="bestBtn" type="button" hidden>Back to best match</button>
         </div>
+      </section>
+
+      <section aria-labelledby="adjTitle">
+        <div class="eyebrow"><span id="adjTitle">Adjust</span><button class="linkbtn" id="adjReset" type="button">Reset</button></div>
+        <div class="adj">
+          <div class="slider-row"><label for="adj-aperture">Aperture</label><input type="range" id="adj-aperture" min="0" max="5" step="1" value="0"><output id="adj-apertureOut" for="adj-aperture">As shot</output></div>
+          <div class="slider-row"><label for="adj-exposure">Exposure</label><input type="range" id="adj-exposure" min="-3" max="3" step="0.05" value="0"><output id="adj-exposureOut" for="adj-exposure">0.00 EV</output></div>
+          <div class="slider-row"><label for="adj-brightness">Brightness</label><input type="range" id="adj-brightness" min="-100" max="100" step="1" value="0"><output id="adj-brightnessOut" for="adj-brightness">0</output></div>
+          <div class="slider-row"><label for="adj-contrast">Contrast</label><input type="range" id="adj-contrast" min="-100" max="100" step="1" value="0"><output id="adj-contrastOut" for="adj-contrast">0</output></div>
+        </div>
+        <button class="btn" id="adjAll" type="button" hidden>Use these adjustments on all frames</button>
+        <p class="hint">Applied on top of the filter. Aperture softens everything away from the center, like a wider lens opening. Double-click a slider to reset it.</p>
       </section>
 
       <section>
@@ -694,6 +713,74 @@ function render(src, A, F, strength) {
   return out;
 }
 
+/* ---------- manual adjustments (Aperture, Exposure, Brightness, Contrast) ----------
+   Applied after the filter, like adjustment layers on top of it. Exposure works in linear light (stops);
+   brightness is a midtone gamma that keeps black and white fixed; contrast is an S-curve around middle grey;
+   aperture simulates shallow depth of field: a blur that grows with distance from the frame center. */
+const ADJ0 = Object.freeze({ aperture: 0, exposure: 0, brightness: 0, contrast: 0 });
+const F_STOPS = ['As shot', 'f/5.6', 'f/4', 'f/2.8', 'f/2', 'f/1.4'];
+const AP_BLUR = [0, .004, .007, .011, .016, .023]; // blur radius, as a fraction of the long edge
+const AP_FOCUS = [1, .46, .38, .31, .25, .19];     // in-focus radius, as a fraction of the half-diagonal
+const isNeutral = a => !a || (!a.aperture && !a.exposure && !a.brightness && !a.contrast);
+function toneTable(a) {
+  const ev = 2 ** a.exposure, gB = 2 ** (-a.brightness / 100), pC = 2 ** (a.contrast / 100 * 1.2);
+  const t = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) {
+    let v = i / 255;
+    if (ev !== 1) {
+      let L = v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+      L = Math.min(1, L * ev);
+      v = L <= .0031308 ? L * 12.92 : 1.055 * L ** (1 / 2.4) - .055;
+    }
+    if (gB !== 1) v = v ** gB;
+    if (pC !== 1) v = v < .5 ? .5 * (2 * v) ** pC : 1 - .5 * (2 - 2 * v) ** pC;
+    t[i] = v * 255 + .5;
+  }
+  return t;
+}
+// Blur on a small copy (long edge 320 px), then scale it back up: cheap, and the result is the same at every size.
+function lensBlur(img, stop) {
+  const w = img.width, h = img.height, sc = Math.min(1, 320 / Math.max(w, h));
+  const sw = Math.max(1, Math.round(w * sc)), sh = Math.max(1, Math.round(h * sc));
+  const big = newCanvas(w, h), bx = ctx2d(big); bx.putImageData(img, 0, 0);
+  const sm = newCanvas(sw, sh), sx = ctx2d(sm); sx.imageSmoothingQuality = 'high'; sx.drawImage(big, 0, 0, sw, sh);
+  const d = sx.getImageData(0, 0, sw, sh), px = d.data, n = sw * sh;
+  const r = Math.max(1, Math.round(AP_BLUR[stop] * Math.max(sw, sh)));
+  const ch = new Float32Array(n);
+  for (let c = 0; c < 3; c++) {
+    for (let k = 0; k < n; k++) ch[k] = px[k * 4 + c];
+    for (let p = 0; p < 3; p++) boxBlur(ch, sw, sh, r);
+    for (let k = 0; k < n; k++) px[k * 4 + c] = ch[k];
+  }
+  sx.putImageData(d, 0, 0);
+  bx.imageSmoothingQuality = 'high'; bx.drawImage(sm, 0, 0, w, h);
+  return bx.getImageData(0, 0, w, h).data;
+}
+function adjust(img, a) {
+  if (isNeutral(a)) return img;
+  const w = img.width, h = img.height, o = img.data;
+  if (a.aperture) {
+    const bl = lensBlur(img, a.aperture), f0 = AP_FOCUS[a.aperture], f1 = f0 + .35;
+    const cx = w / 2, cy = h / 2;
+    for (let y = 0; y < h; y++) {
+      const dy = ((y + .5 - cy) / cy) ** 2;
+      for (let x = 0, i = y * w * 4; x < w; x++, i += 4) {
+        const dist = Math.sqrt((((x + .5 - cx) / cx) ** 2 + dy) * .5);
+        if (dist <= f0) continue;
+        let m = dist >= f1 ? 1 : (dist - f0) / (f1 - f0); m = m * m * (3 - 2 * m);
+        o[i] += (bl[i] - o[i]) * m; o[i + 1] += (bl[i + 1] - o[i + 1]) * m; o[i + 2] += (bl[i + 2] - o[i + 2]) * m;
+      }
+    }
+  }
+  if (a.exposure || a.brightness || a.contrast) {
+    const t = toneTable(a);
+    for (let i = 0; i < o.length; i += 4) { o[i] = t[o[i]]; o[i + 1] = t[o[i + 1]]; o[i + 2] = t[o[i + 2]]; }
+  }
+  return img;
+}
+// The finished photo: auto fixes + filter at the chosen strength, then the manual adjustments.
+const develop = (src, p) => adjust(render(src, p.A, byId(p.filterId), p.strength), p.adj);
+
 /* ---------- sample frame (generated, clearly labelled) ---------- */
 async function makeSample() {
   const W = 1280, H = 960, c = newCanvas(W, H), x = ctx2d(c);
@@ -742,9 +829,9 @@ async function makeSample() {
 const S = { photos: [], cur: -1, pos: 50 };
 const wrap = $('wrap'), cvO = $('cvOrig'), cvE = $('cvEdit'), stage = $('stage');
 
-function toast(msg) {
+function toast(msg, ms = 3200) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3200);
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms);
 }
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
@@ -845,28 +932,42 @@ function orient(img, o) {
   return c;
 }
 /* ---------- HEIC / HEIF (iPhone) ----------
-   Safari decodes HEIC itself. Everywhere else, libheif (pure-JS build: no WebAssembly, no workers) is loaded
-   on first use from jsdelivr and decodes the primary image, applying the file's rotation/mirroring. */
+   Safari decodes HEIC itself. Everywhere else, libheif (pure-JS build: no WebAssembly, no workers) is loaded on
+   first use and decodes the primary image, applying the file's rotation/mirroring. The decoder ships next to the
+   page (vendor/libheif.js, byte-identical to libheif-js@1.19.8); the CDN copy is only a fallback. */
 const HEIC_RE = /\.(heic|heif|hif)$/i;
 const isHeic = f => HEIC_RE.test(f.name || '') || /^image\/hei[cf]/i.test(f.type || '');
-const HEIF_LIB = 'https://cdn.jsdelivr.net/npm/libheif-js@1.19.8/libheif/libheif.js';
+const HEIF_SRCS = ['vendor/libheif.js', 'https://cdn.jsdelivr.net/npm/libheif-js@1.19.8/libheif/libheif.js'];
+class HeicError extends Error { constructor(stage, detail) { super(detail ? `${stage}: ${detail}` : stage); this.stage = stage; } }
+function injectScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.async = true;
+    s.onload = () => res(); s.onerror = () => { s.remove(); rej(new Error(`could not load ${src}`)); };
+    document.head.appendChild(s);
+  });
+}
+function initHeif(factory) {
+  return new Promise((res, rej) => {
+    const timer = setTimeout(() => rej(new Error('decoder did not start')), 60000);
+    const mod = { onRuntimeInitialized: () => { clearTimeout(timer); res(mod); }, onAbort: w => { clearTimeout(timer); rej(new Error(`decoder aborted (${w})`)); } };
+    try { factory(mod); if (mod.calledRun) { clearTimeout(timer); res(mod); } } // the factory fills in and returns this same object
+    catch (e) { clearTimeout(timer); rej(e); }
+  });
+}
 let heifLib = null;
 function loadHeifLib() {
-  return heifLib || (heifLib = new Promise((res, rej) => {
-    const timer = setTimeout(() => rej(new Error('heic-lib-timeout')), 90000);
-    const done = m => { clearTimeout(timer); res(m); };
-    const s = document.createElement('script');
-    s.src = HEIF_LIB; s.async = true; s.crossOrigin = 'anonymous';
-    s.onload = () => {
+  return heifLib || (heifLib = (async () => {
+    const errs = [];
+    for (const src of HEIF_SRCS) {
       try {
-        const mod = { onRuntimeInitialized: () => done(mod) }; // the factory fills in and returns this same object
-        window.libheif(mod);
-        if (mod.calledRun) done(mod);
-      } catch (e) { clearTimeout(timer); rej(e); }
-    };
-    s.onerror = () => { clearTimeout(timer); rej(new Error('heic-lib')); };
-    document.head.appendChild(s);
-  }).catch(e => { heifLib = null; throw e; }));
+        if (typeof window.libheif !== 'function') await injectScript(src);
+        if (typeof window.libheif !== 'function') throw new Error(`${src} loaded but defined no decoder`);
+        return await initHeif(window.libheif);
+      } catch (e) { errs.push(e.message || String(e)); console.warn('[HEIC]', e); }
+    }
+    throw new HeicError('decoder unavailable', errs.join('; '));
+  })().catch(e => { heifLib = null; throw e; }));
 }
 function heicExif(u8) { // the Exif item is stored as "Exif\0\0" + a TIFF block somewhere in the file
   for (let i = 0, n = u8.length - 16; i < n; i++) {
@@ -884,13 +985,19 @@ async function decodeHeic(file) {
   try { return { img: await loadBlob(file), raw: false, make: meta.make, model: meta.model }; } catch (e) {} // Safari
   toast(`Decoding ${file.name} (HEIC)…`);
   const lib = await loadHeifLib();
-  const imgs = new lib.HeifDecoder().decode(u8);
-  if (!imgs || !imgs.length) throw new Error('heic-empty');
+  // libheif reports parse problems only through console.log, so capture them for the error message
+  const logs = [], log0 = console.log;
+  let imgs;
+  console.log = (...m) => { logs.push(m.map(String).join(' ')); log0.apply(console, m); };
+  try { imgs = new lib.HeifDecoder().decode(u8); }
+  catch (e) { throw new HeicError('decoder crashed', e && e.message || String(e)); }
+  finally { console.log = log0; }
+  if (!imgs || !imgs.length) throw new HeicError('file not readable', logs.join(' ') || 'no images inside');
   try {
     const im = imgs.find(i => typeof i.is_primary === 'function' && i.is_primary()) || imgs[0];
     const w = im.get_width(), h = im.get_height();
     const c = newCanvas(w, h), x = c.getContext('2d'), id = x.createImageData(w, h);
-    await new Promise((res, rej) => im.display(id, d => d ? res() : rej(new Error('heic-decode'))));
+    await new Promise((res, rej) => im.display(id, d => d ? res() : rej(new HeicError('image decode failed', `${w}×${h}`))));
     x.putImageData(id, 0, 0);
     return { img: c, raw: false, make: meta.make, model: meta.model };
   } finally { for (const i of imgs) try { i.free && i.free(); } catch (e) {} }
@@ -934,7 +1041,7 @@ async function addPhoto(fileOrBlob, name, isSample = false) {
   const info = isSample ? { img: await loadBlob(fileOrBlob), raw: false } : await decodeFile(fileOrBlob);
   const img = info.img;
   const A = analyze(img), set = isSample ? 'campsnap' : detectSet(info, A), R = rank(A, set);
-  const p = { name, img, isSample, A, R, set, raw: info.raw, camera: cameraLabel(info), filterId: R[0].id, strength: 1,
+  const p = { name, img, isSample, A, R, set, raw: info.raw, camera: cameraLabel(info), filterId: R[0].id, strength: 1, adj: { ...ADJ0 },
     preview: drawToData(img, PREVIEW_MAX), thumb: drawToData(img, THUMB_MAX) };
   S.photos.push(p);
   return p;
@@ -945,17 +1052,17 @@ async function addFiles(files) {
   if (!list.length) { toast('No photos found. Add JPEG, PNG, HEIC or camera RAW files.'); return; }
   if (S.photos.length === 1 && S.photos[0].isSample) { S.photos = []; S.cur = -1; }
   const first = S.photos.length;
-  let failed = 0, heicFail = 0;
+  let failed = 0, heicFail = 0, heicWhy = '';
   for (let k = 0; k < list.length; k++) {
     toast(`Analyzing ${k + 1} of ${list.length}…`);
-    try { await addPhoto(list[k], list[k].name); } catch (e) { failed++; if (isHeic(list[k])) heicFail++; }
+    try { await addPhoto(list[k], list[k].name); } catch (e) { failed++; console.warn('[open]', list[k].name, e); if (isHeic(list[k])) { heicFail++; heicWhy = heicWhy || (e && e.message) || String(e); } }
     renderStrip();
     if (S.cur < 0 && S.photos.length) select(first);
     await nextFrame();
   }
   if (failed) toast(heicFail === failed
-    ? `Couldn't open ${failed} HEIC file${failed > 1 ? 's' : ''}. The decoder may be blocked or offline; try Safari, or set iPhone Settings › Camera › Formats to Most Compatible.`
-    : `Couldn't open ${failed} file${failed > 1 ? 's' : ''}. A RAW file needs an embedded preview, and HEIC needs the decoder to load; export as JPEG instead.`);
+    ? `Couldn't open ${failed} HEIC file${failed > 1 ? 's' : ''} (${heicWhy.slice(0, 160)}). Try Safari, or set iPhone Settings › Camera › Formats to Most Compatible.`
+    : `Couldn't open ${failed} file${failed > 1 ? 's' : ''}. A RAW file needs an embedded preview, and HEIC needs the decoder to load; export as JPEG instead.`, 10000);
   else toast(`${list.length} photo${list.length > 1 ? 's' : ''} developed.`);
   if (S.photos.length > first) select(first);
 }
@@ -990,7 +1097,7 @@ function update() { cancelAnimationFrame(raf); raf = requestAnimationFrame(doUpd
 function doUpdate() {
   const p = S.photos[S.cur]; if (!p) return;
   const F = byId(p.filterId);
-  ctx2d(cvE).putImageData(render(p.preview, p.A, F, p.strength), 0, 0);
+  ctx2d(cvE).putImageData(develop(p.preview, p), 0, 0);
   renderPanel(p, F);
   updateStripFrame(S.cur);
 }
@@ -1009,6 +1116,7 @@ function renderPanel(p, F) {
   $('strength').value = Math.round(p.strength * 100);
   $('strengthOut').textContent = Math.round(p.strength * 100) + '%';
   $('saveAllBtn').hidden = (EMBEDDED && !DL) || S.photos.length < 2;
+  syncAdj(p);
   $('scene').textContent = sceneLabel(p.A);
   document.querySelectorAll('.fbtn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === F.id)));
   renderMeters(p.A);
@@ -1088,7 +1196,7 @@ function renderStrip() {
     b.setAttribute('aria-current', String(i === S.cur));
     b.setAttribute('aria-label', `Frame ${i + 1}: ${p.name}`);
     const c = newCanvas(p.thumb.width, p.thumb.height);
-    ctx2d(c).putImageData(render(p.thumb, p.A, byId(p.filterId), p.strength), 0, 0);
+    ctx2d(c).putImageData(develop(p.thumb, p), 0, 0);
     const e = document.createElement('span'); e.className = 'edge';
     e.textContent = `▸ ${String(i + 1).padStart(2, '0')}  ${byId(p.filterId).name}`;
     b.append(c, e);
@@ -1103,7 +1211,7 @@ function renderStrip() {
 function updateStripFrame(i) {
   const fr = $('strip').children[i], p = S.photos[i]; if (!fr || !p) return;
   const c = fr.querySelector('canvas');
-  ctx2d(c).putImageData(render(p.thumb, p.A, byId(p.filterId), p.strength), 0, 0);
+  ctx2d(c).putImageData(develop(p.thumb, p), 0, 0);
   fr.querySelector('.edge').textContent = `▸ ${String(i + 1).padStart(2, '0')}  ${byId(p.filterId).name}`;
 }
 
@@ -1125,6 +1233,28 @@ $('strength').addEventListener('input', e => {
   const p = S.photos[S.cur]; if (!p) return;
   p.strength = e.target.value / 100; $('strengthOut').textContent = e.target.value + '%'; update();
 });
+const ADJ_FMT = {
+  aperture: v => F_STOPS[v],
+  exposure: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2) + ' EV',
+  brightness: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v),
+  contrast: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v)
+};
+function syncAdj(p) {
+  for (const k in ADJ_FMT) { $('adj-' + k).value = p.adj[k]; $('adj-' + k + 'Out').textContent = ADJ_FMT[k](p.adj[k]); }
+  $('adjReset').disabled = isNeutral(p.adj);
+  $('adjAll').hidden = S.photos.length < 2;
+}
+for (const k in ADJ_FMT) {
+  const el = $('adj-' + k);
+  el.addEventListener('input', () => { const p = S.photos[S.cur]; if (!p) return; p.adj[k] = +el.value; syncAdj(p); update(); });
+  el.addEventListener('dblclick', () => { const p = S.photos[S.cur]; if (!p) return; p.adj[k] = 0; syncAdj(p); update(); });
+}
+$('adjReset').addEventListener('click', () => { const p = S.photos[S.cur]; if (!p) return; p.adj = { ...ADJ0 }; update(); });
+$('adjAll').addEventListener('click', () => {
+  const p = S.photos[S.cur]; if (!p) return;
+  S.photos.forEach((q, i) => { if (q !== p) { q.adj = { ...p.adj }; updateStripFrame(i); } });
+  toast(`Adjustments copied to ${S.photos.length - 1} other frame${S.photos.length > 2 ? 's' : ''}.`);
+});
 $('bestBtn').addEventListener('click',() => { const p = S.photos[S.cur]; p.filterId = p.R[0].id; update(); });
 $('addBtn').addEventListener('click', () => $('fileIn').click());
 $('fileIn').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
@@ -1142,7 +1272,7 @@ async function exportFull(p) {
   const [fw, fh] = dims(p.img), c = newCanvas(fw, fh), x = ctx2d(c);
   x.drawImage(p.img, 0, 0);
   const src = x.getImageData(0, 0, c.width, c.height);
-  x.putImageData(render(src, p.A, byId(p.filterId), p.strength), 0, 0);
+  x.putImageData(develop(src, p), 0, 0);
   return new Promise(r => c.toBlob(r, 'image/jpeg', .93));
 }
 const outName = p => p.name.replace(/\.[^.]+$/, '') + '-' + p.filterId + '.jpg';
