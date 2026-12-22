@@ -105,8 +105,17 @@ button, input { font: inherit; color: inherit; }
 
 /* panel */
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; display: grid; min-width: 0; }
-.panel > section { padding: 18px 20px; border-top: 1px solid var(--line); display: grid; gap: 12px; min-width: 0; }
+.panel > section, .tabpanel > section { padding: 18px 20px; border-top: 1px solid var(--line); display: grid; gap: 12px; min-width: 0; }
 .panel > section:first-child { border-top: 0; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.tab { border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; padding: 12px 8px 10px; cursor: pointer; font-weight: 600; font-size: 14px; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.tab .num { font-family: var(--font-mono); font-size: 11px; letter-spacing: .08em; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.tab[aria-selected="true"] .num { color: var(--accent-ink); }
+.tab .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.tabpanel { display: grid; min-width: 0; }
+.tabpanel > section:first-child { border-top-color: transparent; }
 .eyebrow { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
 h2.fname { font-family: var(--font-display); font-weight: 800; font-size: 32px; line-height: 1.05; letter-spacing: -0.02em; margin: 0; text-wrap: balance; }
 .match-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -124,7 +133,7 @@ h2.fname { font-family: var(--font-display); font-weight: 800; font-size: 32px; 
 input[type=range] { width: 100%; accent-color: var(--accent); }
 
 .adj { display: grid; gap: 8px; }
-.adj .slider-row { grid-template-columns: 84px minmax(0, 1fr) 8ch; }
+.adj .slider-row { grid-template-columns: 92px minmax(0, 1fr) 9ch; }
 .adj .slider-row label { font-weight: 500; }
 .linkbtn { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; letter-spacing: inherit; text-transform: inherit; color: var(--accent-ink); }
 .linkbtn[disabled] { color: var(--muted); opacity: .5; cursor: default; }
@@ -202,6 +211,19 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 
     <aside class="panel" aria-label="Lab report">
       <section>
+        <div class="row-actions">
+          <button class="btn primary" id="saveBtn" type="button">Save full-size photo</button>
+          <button class="btn" id="saveAllBtn" type="button" hidden>Save all frames</button>
+        </div>
+      </section>
+
+      <div class="tabs" role="tablist" aria-label="Edit">
+        <button class="tab" role="tab" id="tab-filter" aria-controls="pane-filter" aria-selected="true" type="button"><span class="num">01</span>Filter</button>
+        <button class="tab" role="tab" id="tab-adjust" aria-controls="pane-adjust" aria-selected="false" tabindex="-1" type="button"><span class="num">02</span>Adjust<span class="dot" id="adjDot" hidden title="Adjustments applied"></span></button>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="pane-filter" aria-labelledby="tab-filter">
+      <section>
         <div class="eyebrow"><span id="pickLabel">Best match</span><span id="sceneTag"></span></div>
         <div class="match-row"><h2 class="fname" id="fName">–</h2><span class="score" id="fScore"></span></div>
         <p class="blurb" id="fBlurb"></p>
@@ -211,24 +233,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
           <input type="range" id="strength" min="0" max="100" value="100">
           <output id="strengthOut" for="strength">100%</output>
         </div>
-        <div class="row-actions">
-          <button class="btn primary" id="saveBtn" type="button">Save full-size photo</button>
-          <button class="btn" id="saveAllBtn" type="button" hidden>Save all frames</button>
-          <button class="btn ghost" id="bestBtn" type="button" hidden>Back to best match</button>
-        </div>
-      </section>
-
-      <section aria-labelledby="adjTitle">
-        <div class="eyebrow"><span id="adjTitle">Adjust</span><button class="linkbtn" id="adjReset" type="button">Reset</button></div>
-        <div class="adj">
-          <div class="slider-row"><label for="adj-aperture">Aperture</label><input type="range" id="adj-aperture" min="0" max="5" step="1" value="0"><output id="adj-apertureOut" for="adj-aperture">As shot</output></div>
-          <div class="slider-row"><label for="adj-exposure">Exposure</label><input type="range" id="adj-exposure" min="-3" max="3" step="0.05" value="0"><output id="adj-exposureOut" for="adj-exposure">0.00 EV</output></div>
-          <div class="slider-row"><label for="adj-brightness">Brightness</label><input type="range" id="adj-brightness" min="-100" max="100" step="1" value="0"><output id="adj-brightnessOut" for="adj-brightness">0</output></div>
-          <div class="slider-row"><label for="adj-contrast">Contrast</label><input type="range" id="adj-contrast" min="-100" max="100" step="1" value="0"><output id="adj-contrastOut" for="adj-contrast">0</output></div>
-        </div>
-        <div class="row-actions"><button class="btn" id="focusBtn" type="button" aria-pressed="false">Set focus point</button></div>
-        <button class="btn" id="adjAll" type="button" hidden>Use these adjustments on all frames</button>
-        <p class="hint">Applied on top of the filter. Aperture softens everything away from the focus point (the center until you set one), like a wider lens opening. Double-click a slider to reset it.</p>
+        <button class="btn ghost" id="bestBtn" type="button" hidden>Back to best match</button>
       </section>
 
       <section>
@@ -245,6 +250,25 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         <div class="eyebrow"><span>Fixes applied before the filter</span></div>
         <ul class="fixes" id="fixes"></ul>
       </section>
+      </div>
+
+      <div class="tabpanel" role="tabpanel" id="pane-adjust" aria-labelledby="tab-adjust" hidden>
+      <section aria-labelledby="adjTitle">
+        <div class="eyebrow"><span id="adjTitle">Adjust</span><button class="linkbtn" id="adjReset" type="button">Reset</button></div>
+        <div class="adj">
+          <div class="slider-row"><label for="adj-aperture">Aperture</label><input type="range" id="adj-aperture" min="0" max="5" step="1" value="0"><output id="adj-apertureOut" for="adj-aperture">As shot</output></div>
+          <div class="slider-row"><label for="adj-exposure">Exposure</label><input type="range" id="adj-exposure" min="-3" max="3" step="0.05" value="0"><output id="adj-exposureOut" for="adj-exposure">0.00 EV</output></div>
+          <div class="slider-row"><label for="adj-brightness">Brightness</label><input type="range" id="adj-brightness" min="-100" max="100" step="1" value="0"><output id="adj-brightnessOut" for="adj-brightness">0</output></div>
+          <div class="slider-row"><label for="adj-contrast">Contrast</label><input type="range" id="adj-contrast" min="-100" max="100" step="1" value="0"><output id="adj-contrastOut" for="adj-contrast">0</output></div>
+          <div class="slider-row"><label for="adj-saturation">Saturation</label><input type="range" id="adj-saturation" min="-100" max="100" step="1" value="0"><output id="adj-saturationOut" for="adj-saturation">0</output></div>
+          <div class="slider-row"><label for="adj-temperature">Temperature</label><input type="range" id="adj-temperature" min="-100" max="100" step="1" value="0"><output id="adj-temperatureOut" for="adj-temperature">0</output></div>
+        </div>
+        <div class="row-actions"><button class="btn" id="focusBtn" type="button" aria-pressed="false">Set focus point</button></div>
+        <button class="btn" id="adjAll" type="button" hidden>Use these adjustments on all frames</button>
+        <p class="hint">Applied on top of the filter. Aperture softens everything away from the focus point (the center until you set one), like a wider lens opening. Double-click a slider to reset it.</p>
+      </section>
+
+      </div>
     </aside>
   </main>
 </div>
@@ -724,13 +748,14 @@ function render(src, A, F, strength) {
    Applied after the filter, like adjustment layers on top of it. Exposure works in linear light (stops);
    brightness is a midtone gamma that keeps black and white fixed; contrast is an S-curve around middle grey;
    aperture simulates shallow depth of field: a blur that grows with distance from the frame center. */
-const ADJ0 = Object.freeze({ aperture: 0, exposure: 0, brightness: 0, contrast: 0, fx: .5, fy: .5 }); // fx, fy: focus point, 0–1 across the frame
+const ADJ0 = Object.freeze({ aperture: 0, exposure: 0, brightness: 0, contrast: 0, saturation: 0, temperature: 0, fx: .5, fy: .5 }); // fx, fy: focus point, 0–1 across the frame
 const F_STOPS = ['As shot', 'f/5.6', 'f/4', 'f/2.8', 'f/2', 'f/1.4'];
 const AP_BLUR = [0, .004, .007, .011, .016, .023]; // blur radius, as a fraction of the long edge
 const AP_FOCUS = [1, .46, .38, .31, .25, .19];     // in-focus radius, as a fraction of the half-diagonal
-const isNeutral = a => !a || (!a.aperture && !a.exposure && !a.brightness && !a.contrast);
-function toneTable(a) {
-  const ev = 2 ** a.exposure, gB = 2 ** (-a.brightness / 100), pC = 2 ** (a.contrast / 100 * 1.2);
+const isNeutral = a => !a || (!a.aperture && !a.exposure && !a.brightness && !a.contrast && !a.saturation && !a.temperature);
+// gain: per-channel multiplier in linear light (the temperature shift), applied together with exposure.
+function toneTable(a, gain = 1) {
+  const ev = 2 ** a.exposure * gain, gB = 2 ** (-a.brightness / 100), pC = 2 ** (a.contrast / 100 * 1.2);
   const t = new Uint8ClampedArray(256);
   for (let i = 0; i < 256; i++) {
     let v = i / 255;
@@ -779,9 +804,19 @@ function adjust(img, a) {
       }
     }
   }
-  if (a.exposure || a.brightness || a.contrast) {
-    const t = toneTable(a);
-    for (let i = 0; i < o.length; i += 4) { o[i] = t[o[i]]; o[i + 1] = t[o[i + 1]]; o[i + 2] = t[o[i + 2]]; }
+  if (a.exposure || a.brightness || a.contrast || a.temperature) {
+    // Temperature: warm raises red and lowers blue (cool does the reverse), like moving a white-balance slider.
+    const k = a.temperature / 100;
+    const tr = toneTable(a, 1 + .2 * k), tg = a.temperature ? toneTable(a, 1 + .03 * k) : tr, tb = a.temperature ? toneTable(a, 1 - .28 * k) : tr;
+    for (let i = 0; i < o.length; i += 4) { o[i] = tr[o[i]]; o[i + 1] = tg[o[i + 1]]; o[i + 2] = tb[o[i + 2]]; }
+  }
+  if (a.saturation) {
+    // −100 is black and white, +100 doubles colorfulness; luminance is kept.
+    const k = 1 + a.saturation / 100;
+    for (let i = 0; i < o.length; i += 4) {
+      const r = o[i], g = o[i + 1], b = o[i + 2], l = .2126 * r + .7152 * g + .0722 * b;
+      o[i] = l + (r - l) * k; o[i + 1] = l + (g - l) * k; o[i + 2] = l + (b - l) * k;
+    }
   }
   return img;
 }
@@ -1274,11 +1309,34 @@ const ADJ_FMT = {
   aperture: v => F_STOPS[v],
   exposure: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2) + ' EV',
   brightness: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v),
-  contrast: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v)
+  contrast: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v),
+  saturation: v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v),
+  temperature: v => v > 0 ? `+${v} warm` : v < 0 ? `−${-v} cool` : '0'
 };
+/* panel tabs: 01 Filter, 02 Adjust */
+const TABS = ['filter', 'adjust'];
+function showTab(name, focus = false) {
+  for (const t of TABS) {
+    const on = t === name, b = $('tab-' + t);
+    b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
+    $('pane-' + t).hidden = !on;
+    if (on && focus) b.focus();
+  }
+  if (name !== 'adjust' && focusing) setFocusMode(false);
+}
+TABS.forEach((t, i) => {
+  const b = $('tab-' + t);
+  b.addEventListener('click', () => showTab(t));
+  b.addEventListener('keydown', e => {
+    const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (j === undefined) return;
+    showTab(TABS[(j + TABS.length) % TABS.length], true); e.preventDefault();
+  });
+});
 function syncAdj(p) {
   for (const k in ADJ_FMT) { $('adj-' + k).value = p.adj[k]; $('adj-' + k + 'Out').textContent = ADJ_FMT[k](p.adj[k]); }
   $('adjReset').disabled = isNeutral(p.adj);
+  $('adjDot').hidden = isNeutral(p.adj);
   $('adjAll').hidden = S.photos.length < 2;
   const ring = $('focusRing');
   ring.hidden = !focusing;
